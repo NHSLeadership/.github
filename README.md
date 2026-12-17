@@ -18,7 +18,7 @@ Every repo should extend `default`, then add the presets for the ecosystems it u
 
 | Preset | `extends` string | What it does |
 | --- | --- | --- |
-| [`default`](renovate/default.json) | `local>NHSLeadership/.github//renovate/default` | `config:recommended`, semantic commits, Europe/London timezone, weekday 9am–5pm schedule, `rangeStrategy: bump`, OSV and GitHub vulnerability alerts (immediate, labelled `security`, automerged), weekly lock file maintenance, and GitHub Actions pinning (below) |
+| [`default`](renovate/default.json) | `local>NHSLeadership/.github//renovate/default` | `config:recommended`, semantic commits, Europe/London timezone, weekday 9am–5pm schedule, `rangeStrategy: bump`, `dependencies` label, OSV and GitHub vulnerability alerts (raised immediately, labelled `security`, never automerged), weekly lock file maintenance, and GitHub Actions pinning (below) |
 | [`composer`](renovate/composer.json) | `local>NHSLeadership/.github//renovate/composer` | Ignores `php` and `ext-*`; groups patches (automerged after 3 days) and minors; majors need approval on the Dependency Dashboard |
 | [`npm`](renovate/npm.json) | `local>NHSLeadership/.github//renovate/npm` | Ignores `engines`; same patch/minor/major handling as composer |
 | [`docker`](renovate/docker.json) | `local>NHSLeadership/.github//renovate/docker` | Dockerfile and Compose images; same patch/minor/major handling, with digest bumps automerged alongside patches |
@@ -42,7 +42,7 @@ Updates to actions:
 - are automerged only for patch releases of `actions/*`, `aws-actions/*` and `docker/*`, in a separate **github actions (trusted publishers)** PR
 - get a separate **github actions (moved tags)** PR, with a warning, if an exact version tag starts pointing at a different commit
 
-Security fixes ignore the schedule and the 14-day wait.
+Security fixes ignore the schedule and the 14-day wait, but are never automerged in any ecosystem. Renovate only allows `vulnerabilityAlerts` at the top level of a config, and its settings override `packageRules`, so we can't automerge security fixes for other ecosystems without also automerging them for third-party actions.
 
 ### Using the presets
 
@@ -60,14 +60,14 @@ Replace a repo's `renovate.json` with something like:
 }
 ```
 
-Anything a repo sets itself overrides the presets, and its own `packageRules` are applied after theirs. For example, to keep working on a `develop` branch and stop automerging security fixes:
+Anything a repo sets itself overrides the presets, and its own `packageRules` are applied after theirs. For example, to keep working on a `develop` branch and stop maintaining lock files:
 
 ```json
 {
   "$schema": "https://docs.renovatebot.com/renovate-schema.json",
   "extends": ["local>NHSLeadership/.github//renovate/default"],
   "baseBranchPatterns": ["develop"],
-  "vulnerabilityAlerts": { "automerge": false }
+  "lockFileMaintenance": { "enabled": false }
 }
 ```
 

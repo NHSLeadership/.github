@@ -9,15 +9,15 @@
   "timezone": "Europe/London",
   "schedule": ["* 9-16 * * 1-5"],
   "rangeStrategy": "bump",
+  "labels": ["dependencies"],
   "osvVulnerabilityAlerts": true,
   "vulnerabilityAlerts": {
+    "description": "Security fixes skip the schedule and release age but are never automerged. Renovate can't scope this per manager, and we must not automerge third-party GitHub Actions",
     "enabled": true,
-    "labels": ["security"],
+    "labels": ["dependencies", "security"],
     "minimumReleaseAge": "0 days",
-    "automerge": true,
-    "automergeType": "pr",
-    "platformAutomerge": true,
-    "schedule": ["at any time"]
+    "schedule": ["at any time"],
+    "automerge": false
   },
   "lockFileMaintenance": {
     "enabled": true,
