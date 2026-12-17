@@ -56,6 +56,9 @@ jobs:
     env:
       # renovate: datasource=pypi depName=zizmor
       ZIZMOR_VERSION: 1.33.1
+      # Run as a container, not a `docker://` step: the org requires actions to be pinned to full-length commit SHAs.
+      # renovate: datasource=docker depName=rhysd/actionlint
+      ACTIONLINT_IMAGE_TAG: 1.7.12@sha256:b1934ee5f1c509618f2508e6eb47ee0d3520686341fec936f3b79331f9315667
     steps:
       - name: Checkout code
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -64,9 +67,7 @@ jobs:
           show-progress: false
 
       - name: actionlint
-        uses: docker://rhysd/actionlint@sha256:b1934ee5f1c509618f2508e6eb47ee0d3520686341fec936f3b79331f9315667 # 1.7.12
-        with:
-          args: -color
+        run: docker run --rm -v "$PWD:/repo" -w /repo "rhysd/actionlint:${ACTIONLINT_IMAGE_TAG}" -color
 
       - name: Set up uv
         uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2

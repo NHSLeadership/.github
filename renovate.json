@@ -27,14 +27,9 @@
     {
       "description": "Linters and validators used by CI in this repo",
       "matchManagers": ["custom.regex"],
-      "matchPackageNames": ["renovate", "zizmor"],
+      "matchPackageNames": ["renovate", "zizmor", "rhysd/actionlint"],
       "groupName": "ci tooling",
       "schedule": ["* 6-9 1,15 * *"]
-    },
-    {
-      "description": "actionlint is pinned by digest only (to match the org allow-list), so there is no release date to age against",
-      "matchPackageNames": ["rhysd/actionlint"],
-      "minimumReleaseAgeBehaviour": "timestamp-optional"
     }
   ]
 }
