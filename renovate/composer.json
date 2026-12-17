@@ -1,0 +1,34 @@
+{
+  "$schema": "https://docs.renovatebot.com/renovate-schema.json",
+  "description": "Composer (PHP): group patch and minor updates, automerge patches after 3 days, hold majors for approval",
+  "composerIgnorePlatformReqs": [],
+  "packageRules": [
+    {
+      "description": "PHP and its extensions come from the base image, not Composer",
+      "matchManagers": ["composer"],
+      "matchDepNames": ["php", "ext-*"],
+      "enabled": false
+    },
+    {
+      "matchManagers": ["composer"],
+      "matchUpdateTypes": ["patch", "pin", "digest"],
+      "groupName": "composer patch updates",
+      "automerge": true,
+      "automergeType": "pr",
+      "platformAutomerge": true,
+      "minimumReleaseAge": "3 days"
+    },
+    {
+      "matchManagers": ["composer"],
+      "matchUpdateTypes": ["minor"],
+      "groupName": "composer minor updates",
+      "automerge": false
+    },
+    {
+      "matchManagers": ["composer"],
+      "matchUpdateTypes": ["major"],
+      "automerge": false,
+      "dependencyDashboardApproval": true
+    }
+  ]
+}

@@ -1,0 +1,28 @@
+name: Bug report
+description: Something isn't working as expected
+labels: ["bug"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Please don't use this form to report a security vulnerability. See the repository's security policy instead.
+  - type: textarea
+    id: what-happened
+    attributes:
+      label: What happened?
+      description: What did you see, and what did you expect to happen?
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: Steps to reproduce
+      placeholder: |
+        1. Go to ...
+        2. Select ...
+        3. See error
+  - type: textarea
+    id: context
+    attributes:
+      label: Anything else?
+      description: Screenshots, logs, browser or environment details. Remove any personal or sensitive data first.

@@ -1,0 +1,40 @@
+{
+  "$schema": "https://docs.renovatebot.com/renovate-schema.json",
+  "extends": [
+    "local>NHSLeadership/.github//renovate/default",
+    "customManagers:githubActionsVersions"
+  ],
+  "customManagers": [
+    {
+      "customType": "regex",
+      "description": "Docker images pinned by tag and digest in workflow env vars ending _IMAGE_TAG",
+      "managerFilePatterns": ["/^\\.github/workflows/[^/]+\\.ya?ml$/"],
+      "matchStrings": [
+        "# renovate: datasource=(?<datasource>docker) depName=(?<depName>\\S+)\\s+[A-Z0-9_]+_IMAGE_TAG\\s*:\\s*[\"']?(?<currentValue>[^@\\s\"']+)@(?<currentDigest>sha256:[a-f0-9]{64})"
+      ]
+    }
+  ],
+  "packageRules": [
+    {
+      "description": "Keep the trufflehog action and the image it runs in step",
+      "matchPackageNames": [
+        "trufflesecurity/trufflehog",
+        "ghcr.io/trufflesecurity/trufflehog"
+      ],
+      "groupName": "trufflehog",
+      "schedule": ["* 6-9 1,15 * *"]
+    },
+    {
+      "description": "Linters and validators used by CI in this repo",
+      "matchManagers": ["custom.regex"],
+      "matchPackageNames": ["renovate", "zizmor"],
+      "groupName": "ci tooling",
+      "schedule": ["* 6-9 1,15 * *"]
+    },
+    {
+      "description": "actionlint is pinned by digest only (to match the org allow-list), so there is no release date to age against",
+      "matchPackageNames": ["rhysd/actionlint"],
+      "minimumReleaseAgeBehaviour": "timestamp-optional"
+    }
+  ]
+}
