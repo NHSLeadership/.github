@@ -1,0 +1,175 @@
+name: laravel-image-build
+
+# Reusable workflow: build the app image, push it to ECR as <branch>-<sha>,
+# then (on main) point the app's staging Argo CD application at the new tag.
+#
+# Example caller (.github/workflows/build.yaml):
+#
+#   on:
+#     push:
+#       branches: [main]
+#     workflow_dispatch:
+#   permissions: {}
+#   jobs:
+#     build:
+#       permissions:
+#         contents: read
+#         id-token: write
+#       uses: NHSLeadership/.github/.github/workflows/laravel-image-build.yml@<commit-sha> # main
+#       with:
+#         project: certificates
+#       secrets:
+#         AWS_ECR_ACCOUNT_ID: ${{ secrets.AWS_ECR_ACCOUNT_ID }}
+#         AWS_OIDC_ROLE_ARN_ECR: ${{ secrets.AWS_OIDC_ROLE_ARN_ECR }}
+#         CICD_APP_ID: ${{ secrets.CICD_APP_ID }}
+#         CICD_APP_PKEY: ${{ secrets.CICD_APP_PKEY }}
+
+on:
+  workflow_call:
+    inputs:
+      project:
+        description: ECR repository name, also used for the default Argo CD path and commit message
+        type: string
+        required: true
+      dockerfile:
+        description: Path to the Dockerfile
+        type: string
+        default: docker/Dockerfile
+      context:
+        description: Docker build context
+        type: string
+        default: .
+      platforms:
+        description: Platforms to build for
+        type: string
+        default: linux/amd64,linux/arm64
+      deploy-to-staging:
+        description: Update the staging Argo CD application after a build on main
+        type: boolean
+        default: true
+      argocd-repository:
+        description: Repository (in this organisation) holding the Argo CD applications
+        type: string
+        default: argocd
+      argocd-staging-file:
+        description: Argo CD application file to update. Defaults to charts/staging-apps/templates/<project>/main.yaml
+        type: string
+        default: ""
+    outputs:
+      image-tag:
+        description: The image tag that was pushed (<branch>-<sha>)
+        value: ${{ jobs.build-and-publish.outputs.image-tag }}
+    secrets:
+      AWS_ECR_ACCOUNT_ID:
+        description: AWS account that holds the ECR repository
+        required: true
+      AWS_OIDC_ROLE_ARN_ECR:
+        description: IAM role to assume through GitHub OIDC to push to ECR
+        required: true
+      CICD_APP_ID:
+        description: GitHub App ID used to push to the Argo CD repository (only needed when deploy-to-staging is true)
+        required: false
+      CICD_APP_PKEY:
+        description: GitHub App private key used to push to the Argo CD repository (only needed when deploy-to-staging is true)
+        required: false
+
+permissions: {}
+
+jobs:
+  build-and-publish:
+    name: Build and push image
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    permissions:
+      contents: read
+      id-token: write # OIDC, to assume the ECR push role
+    outputs:
+      image-tag: ${{ steps.docker-tag.outputs.image-tag }}
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Configure AWS credentials
+        uses: aws-actions/configure-aws-credentials@789683517d297d8e6dae7a179e3ab5483a61a739 # v6.3.3
+        with:
+          role-to-assume: ${{ secrets.AWS_OIDC_ROLE_ARN_ECR }}
+          aws-region: eu-west-2
+
+      - name: Login to Amazon ECR
+        uses: aws-actions/amazon-ecr-login@4e2d8e39d7a39068ab482ed3757ebcfbe06f5e47 # v2.2.1
+
+      - name: Set Docker tag
+        id: docker-tag
+        env:
+          AWS_ECR_ACCOUNT_ID: ${{ secrets.AWS_ECR_ACCOUNT_ID }}
+          PROJECT: ${{ inputs.project }}
+          REF_TAG: ${{ github.event.pull_request.head.sha || github.sha }}
+        run: |
+          buildref=$(echo "$GITHUB_REF" | tr '[:upper:]' '[:lower:]' | awk '{split($0,a,"/"); print a[3]}')
+          echo "image-tag=${buildref}-${REF_TAG}" >> "$GITHUB_OUTPUT"
+          echo "image=${AWS_ECR_ACCOUNT_ID}.dkr.ecr.eu-west-2.amazonaws.com/${PROJECT}:${buildref}-${REF_TAG}" >> "$GITHUB_OUTPUT"
+
+      - name: Set up QEMU
+        uses: docker/setup-qemu-action@99012661954931238ded8c8b007157a8430204e1 # v4.4.0
+
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+
+      - name: Build and push Docker image
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
+        with:
+          context: ${{ inputs.context }}
+          file: ${{ inputs.dockerfile }}
+          platforms: ${{ inputs.platforms }}
+          cache-from: type=gha
+          cache-to: type=gha,mode=max
+          push: true
+          tags: ${{ steps.docker-tag.outputs.image }}
+
+  deploy-main-to-staging:
+    name: Deploy to staging
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    needs: build-and-publish
+    if: inputs.deploy-to-staging && github.ref == 'refs/heads/main'
+    permissions: {}
+    steps:
+      - name: Generate GitHub App token
+        id: app-token
+        uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc # v3.4.0
+        with:
+          app-id: ${{ secrets.CICD_APP_ID }}
+          private-key: ${{ secrets.CICD_APP_PKEY }}
+          owner: ${{ github.repository_owner }}
+          repositories: ${{ inputs.argocd-repository }}
+          permission-contents: write
+
+      - name: Checkout Argo CD repo
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: ${{ github.repository_owner }}/${{ inputs.argocd-repository }}
+          token: ${{ steps.app-token.outputs.token }}
+          persist-credentials: false
+
+      - name: Update image tag
+        env:
+          IMAGE_TAG: ${{ needs.build-and-publish.outputs.image-tag }}
+          PROJECT: ${{ inputs.project }}
+          ARGOCD_FILE: ${{ inputs.argocd-staging-file }}
+        run: |
+          file="${ARGOCD_FILE:-charts/staging-apps/templates/${PROJECT}/main.yaml}"
+          yq e -i '.spec.sources.0.helm.valuesObject.image.tag = strenv(IMAGE_TAG)' "$file"
+
+      - name: Push to Argo CD repo
+        env:
+          GH_TOKEN: ${{ steps.app-token.outputs.token }}
+          APP_SLUG: ${{ steps.app-token.outputs.app-slug }}
+          PROJECT: ${{ inputs.project }}
+          ARGOCD_REPO: ${{ github.repository_owner }}/${{ inputs.argocd-repository }}
+        run: |
+          git config --global user.email "${APP_SLUG}[bot]@users.noreply.github.com"
+          git config --global user.name "${APP_SLUG}[bot]"
+          git commit -am "${PROJECT}: deploying ${GITHUB_SHA} to staging/main"
+          git push "https://x-access-token:${GH_TOKEN}@github.com/${ARGOCD_REPO}.git" HEAD
