@@ -1,0 +1,72 @@
+{
+  "$schema": "https://docs.renovatebot.com/renovate-schema.json",
+  "description": "NHS Leadership Academy base Renovate config. Every repo extends this.",
+  "extends": [
+    "config:recommended",
+    ":semanticCommits",
+    "helpers:pinGitHubActionDigestsToSemver"
+  ],
+  "timezone": "Europe/London",
+  "schedule": ["* 9-16 * * 1-5"],
+  "rangeStrategy": "bump",
+  "labels": ["dependencies"],
+  "osvVulnerabilityAlerts": true,
+  "vulnerabilityAlerts": {
+    "description": "Security fixes skip the schedule and release age but are never automerged. Renovate can't scope this per manager, and we must not automerge third-party GitHub Actions",
+    "enabled": true,
+    "labels": ["dependencies", "security"],
+    "minimumReleaseAge": "0 days",
+    "schedule": ["at any time"],
+    "automerge": false
+  },
+  "lockFileMaintenance": {
+    "enabled": true,
+    "automerge": true,
+    "automergeType": "pr",
+    "platformAutomerge": true,
+    "schedule": ["before 6am on monday"]
+  },
+  "packageRules": [
+    {
+      "description": "GitHub Actions are pinned to commit SHAs with a semver comment. Update them fortnightly, once a release has been out for 14 days, and never automerge by default",
+      "matchManagers": ["github-actions"],
+      "schedule": ["* 6-9 1,15 * *"],
+      "minimumReleaseAge": "14 days",
+      "internalChecksFilter": "strict",
+      "automerge": false
+    },
+    {
+      "description": "Group all non-major GitHub Actions updates into one PR",
+      "matchManagers": ["github-actions"],
+      "matchUpdateTypes": ["minor", "patch", "pin", "pinDigest", "digest"],
+      "groupName": "github actions"
+    },
+    {
+      "description": "Our own reusable workflows track a branch, which has no release date to age against",
+      "matchManagers": ["github-actions"],
+      "matchPackageNames": ["NHSLeadership/**"],
+      "minimumReleaseAge": "0 days"
+    },
+    {
+      "description": "Patch releases from GitHub, AWS and Docker's own actions may automerge. They need their own group because a group only automerges if every update in it can",
+      "matchManagers": ["github-actions"],
+      "matchPackageNames": ["actions/**", "aws-actions/**", "docker/**"],
+      "matchUpdateTypes": ["patch"],
+      "groupName": "github actions (trusted publishers)",
+      "automerge": true,
+      "automergeType": "pr",
+      "platformAutomerge": true
+    },
+    {
+      "description": "A new digest for an exact version tag means the tag was moved, which is how compromised actions are usually published",
+      "matchManagers": ["github-actions"],
+      "matchUpdateTypes": ["digest"],
+      "matchCurrentValue": "/^v?\\d+\\.\\d+\\.\\d+$/",
+      "groupName": "github actions (moved tags)",
+      "automerge": false,
+      "prBodyNotes": [
+        "> [!WARNING]\n> A version tag in this PR now points at a different commit. Upstream maintainers rarely do this on purpose, and it is how compromised actions are usually published. Check the new commit before merging."
+      ]
+    }
+  ]
+}

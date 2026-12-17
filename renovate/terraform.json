@@ -1,0 +1,12 @@
+{
+  "$schema": "https://docs.renovatebot.com/renovate-schema.json",
+  "description": "Terraform/OpenTofu: bump each provider's version constraint and lock file together",
+  "packageRules": [
+    {
+      "description": "Group each provider's constraint + lock-file bump into one PR",
+      "matchManagers": ["terraform"],
+      "matchDepTypes": ["provider", "required_provider"],
+      "groupName": "{{depName}}"
+    }
+  ]
+}
