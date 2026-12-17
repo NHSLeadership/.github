@@ -1,0 +1,109 @@
+name: helm-release-deploy
+
+# Reusable workflow: when a release is published, point the app's Helm chart at
+# the release's image, set appVersion to the release tag and bump the chart's patch version.
+#
+# Example caller (.github/workflows/deploy.yaml):
+#
+#   on:
+#     release:
+#       types: [published]
+#   permissions: {}
+#   jobs:
+#     deploy:
+#       permissions: {}
+#       uses: NHSLeadership/.github/.github/workflows/helm-release-deploy.yml@<commit-sha> # main
+#       with:
+#         project: certificates
+#       secrets:
+#         CICD_APP_ID: ${{ secrets.CICD_APP_ID }}
+#         CICD_APP_PKEY: ${{ secrets.CICD_APP_PKEY }}
+
+on:
+  workflow_call:
+    inputs:
+      project:
+        description: App name, used for the default chart path and commit message
+        type: string
+        required: true
+      chart-path:
+        description: Chart directory in the Helm charts repository. Defaults to charts/<project>
+        type: string
+        default: ""
+      helm-charts-repository:
+        description: Repository (in this organisation) holding the Helm charts
+        type: string
+        default: helm-charts
+      release-tag:
+        description: Version to set as the chart's appVersion. Defaults to the published release's tag
+        type: string
+        default: ""
+      image-tag:
+        description: Image tag to set in values.yaml. Defaults to main-<commit sha of the release>
+        type: string
+        default: ""
+    secrets:
+      CICD_APP_ID:
+        description: GitHub App ID used to push to the Helm charts repository
+        required: true
+      CICD_APP_PKEY:
+        description: GitHub App private key used to push to the Helm charts repository
+        required: true
+
+permissions: {}
+
+jobs:
+  update-helm-chart:
+    name: Update Helm chart
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions: {}
+    steps:
+      - name: Generate GitHub App token
+        id: app-token
+        uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc # v3.4.0
+        with:
+          app-id: ${{ secrets.CICD_APP_ID }}
+          private-key: ${{ secrets.CICD_APP_PKEY }}
+          owner: ${{ github.repository_owner }}
+          repositories: ${{ inputs.helm-charts-repository }}
+          permission-contents: write
+
+      - name: Checkout Helm charts repo
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: ${{ github.repository_owner }}/${{ inputs.helm-charts-repository }}
+          token: ${{ steps.app-token.outputs.token }}
+          persist-credentials: false
+
+      - name: Update tags in Helm chart
+        id: update
+        env:
+          PROJECT: ${{ inputs.project }}
+          CHART_PATH: ${{ inputs.chart-path }}
+          RELEASE_TAG: ${{ inputs.release-tag || github.event.release.tag_name }}
+          IMAGE_TAG: ${{ inputs.image-tag }}
+        run: |
+          if [ -z "$RELEASE_TAG" ]; then
+            echo "::error::No release tag: call this from a release event or set the release-tag input"
+            exit 1
+          fi
+          chart="${CHART_PATH:-charts/${PROJECT}}"
+          export IMAGE_TAG="${IMAGE_TAG:-main-${GITHUB_SHA}}"
+          yq e -i '.image.tag = strenv(IMAGE_TAG)' "${chart}/values.yaml"
+          yq e -i '.appVersion = strenv(RELEASE_TAG)' "${chart}/Chart.yaml"
+          yq e -i '.version |= (split(".") | .[-1] |= ((. tag = "!!int") + 1) | join("."))' "${chart}/Chart.yaml"
+          echo "release-tag=${RELEASE_TAG}" >> "$GITHUB_OUTPUT"
+
+      - name: Push to Helm charts repo
+        env:
+          GH_TOKEN: ${{ steps.app-token.outputs.token }}
+          APP_SLUG: ${{ steps.app-token.outputs.app-slug }}
+          PROJECT: ${{ inputs.project }}
+          RELEASE_TAG: ${{ steps.update.outputs.release-tag }}
+          CHARTS_REPO: ${{ github.repository_owner }}/${{ inputs.helm-charts-repository }}
+        run: |
+          git config --global user.email "${APP_SLUG}[bot]@users.noreply.github.com"
+          git config --global user.name "${APP_SLUG}[bot]"
+          git commit -am "${PROJECT}: updating to ${RELEASE_TAG}"
+          git push "https://x-access-token:${GH_TOKEN}@github.com/${CHARTS_REPO}.git" HEAD

@@ -1,0 +1,157 @@
+name: laravel-image-build-pr
+
+# Reusable workflow: build a pull request's image and push it to ECR as
+# <branch_slug>-<head_sha>, the tag Argo CD's pull request generator deploys.
+# Only builds when the PR has the build label (or the caller was started by workflow_dispatch).
+#
+# Example caller (.github/workflows/build-pr.yaml):
+#
+#   on:
+#     pull_request:
+#       types: [labeled, synchronize, reopened]
+#     workflow_dispatch:
+#       inputs:
+#         pr_number:
+#           description: Pull request number
+#           required: true
+#           type: number
+#   permissions: {}
+#   jobs:
+#     build:
+#       permissions:
+#         contents: read
+#         id-token: write
+#         pull-requests: read
+#       uses: NHSLeadership/.github/.github/workflows/laravel-image-build-pr.yml@<commit-sha> # main
+#       with:
+#         project: certificates
+#         pr-number: ${{ github.event.pull_request.number || inputs.pr_number }}
+#       secrets:
+#         AWS_ECR_ACCOUNT_ID: ${{ secrets.AWS_ECR_ACCOUNT_ID }}
+#         AWS_OIDC_ROLE_ARN_ECR: ${{ secrets.AWS_OIDC_ROLE_ARN_ECR }}
+
+on:
+  workflow_call:
+    inputs:
+      project:
+        description: ECR repository name
+        type: string
+        required: true
+      pr-number:
+        description: Pull request to build
+        type: number
+        required: true
+      build-label:
+        description: Label that must be on the PR for it to be built
+        type: string
+        default: build
+      dockerfile:
+        description: Path to the Dockerfile
+        type: string
+        default: docker/Dockerfile
+      context:
+        description: Docker build context
+        type: string
+        default: .
+      platforms:
+        description: Platforms to build for
+        type: string
+        default: linux/amd64,linux/arm64
+    outputs:
+      image-tag:
+        description: The image tag that was pushed (<branch_slug>-<head_sha>)
+        value: ${{ jobs.build-and-publish.outputs.image-tag }}
+    secrets:
+      AWS_ECR_ACCOUNT_ID:
+        description: AWS account that holds the ECR repository
+        required: true
+      AWS_OIDC_ROLE_ARN_ECR:
+        description: IAM role to assume through GitHub OIDC to push to ECR
+        required: true
+
+permissions: {}
+
+jobs:
+  build-and-publish:
+    name: Build and push PR image
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    # Build on dispatch, when the build label is added, and on later pushes/reopens while it's on.
+    if: >-
+      github.event_name == 'workflow_dispatch' ||
+      (github.event.action == 'labeled' && github.event.label.name == inputs.build-label) ||
+      (github.event.action != 'labeled' && contains(github.event.pull_request.labels.*.name, inputs.build-label))
+    concurrency:
+      group: laravel-image-build-pr-${{ github.repository }}-${{ inputs.pr-number }}
+      cancel-in-progress: true
+    permissions:
+      contents: read
+      id-token: write # OIDC, to assume the ECR push role
+      pull-requests: read # gh pr view, to find the head branch and SHA
+    outputs:
+      image-tag: ${{ steps.docker-tag.outputs.image-tag }}
+    steps:
+      - name: Get PR details
+        id: pr-details
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PR_NUMBER: ${{ inputs.pr-number }}
+        run: |
+          PR_DATA=$(gh pr view "$PR_NUMBER" --repo "$GITHUB_REPOSITORY" --json headRefName,headRefOid)
+          echo "head_sha=$(jq -r '.headRefOid' <<< "$PR_DATA")" >> "$GITHUB_OUTPUT"
+          echo "branch=$(jq -r '.headRefName' <<< "$PR_DATA")" >> "$GITHUB_OUTPUT"
+
+      - name: Checkout code
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ steps.pr-details.outputs.head_sha }}
+          persist-credentials: false
+
+      - name: Configure AWS credentials
+        uses: aws-actions/configure-aws-credentials@789683517d297d8e6dae7a179e3ab5483a61a739 # v6.3.3
+        with:
+          role-to-assume: ${{ secrets.AWS_OIDC_ROLE_ARN_ECR }}
+          aws-region: eu-west-2
+
+      - name: Login to Amazon ECR
+        uses: aws-actions/amazon-ecr-login@4e2d8e39d7a39068ab482ed3757ebcfbe06f5e47 # v2.2.1
+
+      # Must match Argo CD's pull request generator image tag: '{{branch_slug}}-{{head_sha}}'.
+      # branch_slug mirrors gosimple/slug as configured by Argo CD (MaxLength 50, '_' -> '-').
+      - name: Set Docker tag
+        id: docker-tag
+        env:
+          AWS_ECR_ACCOUNT_ID: ${{ secrets.AWS_ECR_ACCOUNT_ID }}
+          PROJECT: ${{ inputs.project }}
+          BRANCH: ${{ steps.pr-details.outputs.branch }}
+          HEAD_SHA: ${{ steps.pr-details.outputs.head_sha }}
+        run: |
+          BRANCH_SLUG=$(python3 - <<'EOF'
+          import os, re
+          s = os.environ["BRANCH"].strip().replace("_", "-").replace("&", "and").replace("@", "at").lower()
+          s = re.sub(r"-+", "-", re.sub(r"[^a-z0-9_-]", "-", s)).strip("-_")
+          if len(s) > 50:
+              i = s.rfind("-", 0, 51)
+              s = s[:i] if i >= 0 else s[:50]
+          print(s)
+          EOF
+          )
+          echo "image-tag=${BRANCH_SLUG}-${HEAD_SHA}" >> "$GITHUB_OUTPUT"
+          echo "image=${AWS_ECR_ACCOUNT_ID}.dkr.ecr.eu-west-2.amazonaws.com/${PROJECT}:${BRANCH_SLUG}-${HEAD_SHA}" >> "$GITHUB_OUTPUT"
+
+      - name: Set up QEMU
+        uses: docker/setup-qemu-action@99012661954931238ded8c8b007157a8430204e1 # v4.4.0
+
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+
+      - name: Build and push Docker image
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
+        with:
+          context: ${{ inputs.context }}
+          file: ${{ inputs.dockerfile }}
+          platforms: ${{ inputs.platforms }}
+          cache-from: type=gha
+          cache-to: type=gha,mode=max
+          push: true
+          tags: ${{ steps.docker-tag.outputs.image }}
