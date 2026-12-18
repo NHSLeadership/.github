@@ -181,4 +181,15 @@ jobs:
             exit 0
           fi
           git commit -am "${PROJECT}: deploying ${IMAGE_TAG} to staging/main"
-          git push "https://x-access-token:${GH_TOKEN}@github.com/${ARGOCD_REPO}.git" HEAD
+          # Other apps' builds push to the same repo, often at the same moment.
+          # Each changes its own file, so rebase onto theirs and try again.
+          url="https://x-access-token:${GH_TOKEN}@github.com/${ARGOCD_REPO}.git"
+          branch=$(git rev-parse --abbrev-ref HEAD)
+          for attempt in 1 2 3 4 5; do
+            git push "$url" "HEAD:${branch}" && exit 0
+            echo "Push rejected (attempt ${attempt}); rebasing onto ${branch}"
+            sleep $((RANDOM % 5 + attempt * 2))
+            git pull --rebase "$url" "$branch"
+          done
+          echo "::error::Could not push to ${ARGOCD_REPO} after 5 attempts"
+          exit 1
