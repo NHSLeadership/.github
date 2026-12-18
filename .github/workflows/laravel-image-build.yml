@@ -108,6 +108,10 @@ jobs:
           REF_TAG: ${{ github.event.pull_request.head.sha || github.sha }}
         run: |
           buildref=$(echo "$GITHUB_REF" | tr '[:upper:]' '[:lower:]' | awk '{split($0,a,"/"); print a[3]}')
+          # A manual rebuild of the same commit (e.g. for a new base image) gets
+          # its own tag, so it doesn't overwrite the image already deployed and
+          # the staging deploy rolls it out.
+          if [ "$GITHUB_EVENT_NAME" = workflow_dispatch ]; then REF_TAG="${REF_TAG}-r${GITHUB_RUN_NUMBER}"; fi
           echo "image-tag=${buildref}-${REF_TAG}" >> "$GITHUB_OUTPUT"
           echo "image=${AWS_ECR_ACCOUNT_ID}.dkr.ecr.eu-west-2.amazonaws.com/${PROJECT}:${buildref}-${REF_TAG}" >> "$GITHUB_OUTPUT"
 
@@ -166,10 +170,15 @@ jobs:
         env:
           GH_TOKEN: ${{ steps.app-token.outputs.token }}
           APP_SLUG: ${{ steps.app-token.outputs.app-slug }}
+          IMAGE_TAG: ${{ needs.build-and-publish.outputs.image-tag }}
           PROJECT: ${{ inputs.project }}
           ARGOCD_REPO: ${{ github.repository_owner }}/${{ inputs.argocd-repository }}
         run: |
           git config --global user.email "${APP_SLUG}[bot]@users.noreply.github.com"
           git config --global user.name "${APP_SLUG}[bot]"
-          git commit -am "${PROJECT}: deploying ${GITHUB_SHA} to staging/main"
+          if git diff --quiet; then
+            echo "Staging already runs ${IMAGE_TAG}; nothing to deploy"
+            exit 0
+          fi
+          git commit -am "${PROJECT}: deploying ${IMAGE_TAG} to staging/main"
           git push "https://x-access-token:${GH_TOKEN}@github.com/${ARGOCD_REPO}.git" HEAD
